@@ -658,6 +658,41 @@ _oc_repo() {
   grep -qx "plugins/synced/" "$dir/.gitignore"
 }
 
+@test "_cdot_write_gitignore: excludes the per-machine plugin state" {
+  local dir="$BATS_TMPDIR/plugins-store-gi"
+  rm -rf "$dir"; mkdir -p "$dir/plugins/store"
+  git -C "$dir" init -q
+  touch "$dir/plugins/store/cc-plugin-x_builtin-abc.json"
+  _cdot_write_gitignore "$dir"
+  run git -C "$dir" check-ignore -q plugins/store/cc-plugin-x_builtin-abc.json
+  [ "$status" -eq 0 ]
+}
+
+@test "_cdot_push: an older repo stops syncing committed plugin state and keeps it on disk" {
+  local dir="$BATS_TMPDIR/plugins-store-heal" remote="$BATS_TMPDIR/plugins-store-heal-remote.git"
+  rm -rf "$dir" "$remote"
+  git init -q --bare "$remote"
+  mkdir -p "$dir/plugins/store"
+  git -C "$dir" init -q -b main 2>/dev/null || { git -C "$dir" init -q && git -C "$dir" branch -M main; }
+  git -C "$dir" config user.email "t@t.com"
+  git -C "$dir" config user.name "T"
+  # As cdot wrote it before plugins/store/ was excluded.
+  printf '*\n!.gitignore\n!skills/\n!plugins/\n!plugins/**\nplugins/synced/\n' > "$dir/.gitignore"
+  echo '{"a":1}' > "$dir/plugins/store/cc-plugin-x_builtin-abc.json"
+  echo '{}' > "$dir/plugins/known_marketplaces.json"
+  git -C "$dir" add -A && git -C "$dir" commit -q -m init
+  git -C "$dir" remote add origin "$remote"
+  git -C "$dir" push -q -u origin main
+  echo '{"a":2}' > "$dir/plugins/store/cc-plugin-x_builtin-abc.json"
+  CDOT_CLAUDE_DIR="$dir" CDOT_OPENCODE_CONFIG="/dev/null/nonexistent" _cdot_push
+  [ -z "$(git -C "$dir" ls-files plugins/store)" ]
+  [ "$(cat "$dir/plugins/store/cc-plugin-x_builtin-abc.json")" = '{"a":2}' ]
+  [ -n "$(git -C "$dir" ls-files plugins/known_marketplaces.json)" ]
+  grep -qx "plugins/store/" "$dir/.gitignore"
+  # The push removed it from the remote too, so other machines stop syncing it.
+  [ -z "$(git -C "$remote" ls-tree -r --name-only main plugins/store)" ]
+}
+
 @test "_cdot_push: a repo made by an older cdot starts syncing skills, but not the claude.ai skill cache" {
   local dir="$BATS_TMPDIR/skills-heal" remote="$BATS_TMPDIR/skills-heal-remote.git"
   rm -rf "$dir" "$remote"

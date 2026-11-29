@@ -105,7 +105,7 @@ Files synced by default:
 | `CLAUDE.md` | Global instructions |
 | `keybindings.json` | Key bindings |
 | `*.sh` | User scripts (e.g. statusline scripts) |
-| `plugins/**` | Plugin configuration |
+| `plugins/**` | Plugin configuration (not `plugins/synced/` and `plugins/store/`: Claude Code's per-machine plugin download and plugin state, rewritten on every machine) |
 | `skills/**` | User-defined skills (not `skills/synced/`: Claude Code's own download of your claude.ai skills, rewritten on every machine) |
 | `rules/**` | User-defined rules |
 | `agents/**` | User-defined agents |
