@@ -58,37 +58,33 @@ _CDOT_YELLOW='\033[1;33m'; _CDOT_NC='\033[0m'
 # ---------------------------------------------------------
 
 _cdot_help() {
-    clear 2>/dev/null || true  # no terminal (scripts, CI): nothing to clear
     cat <<'EOF'
-cdot — Claude environment sync
+cdot — syncs your Claude setup and project history across your computers
 
-Usage:
-  cdot               Sync config and current project history (bidirectional)
-  cdot list          List projects with history sync and sizes
-  cdot read          Browse conversations from other machines (read-only, no download)
-  cdot add           Opt current project into history sync
-  cdot remove        Stop syncing current project
-  cdot delete        Delete all sync history for a project across all machines
-  cdot compact       Squash current project's history to one commit
-  cdot prune         Remove old/oversized history branches (--all: all projects)
+Sync
+  cdot                         settings and this project's history, both ways
+  cdot read                    browse conversations from your other computers
 
-Memory (Claude's notes per project, shared by all machines):
-  cdot memory        Show memory size per project
-  cdot memory wipe   Delete a project's memory on every machine
+Projects
+  cdot add                     sync this project's history too
+  cdot list                    projects with history sync, and their size
+  cdot remove                  stop syncing this project
+  cdot delete                  delete a project's history on every computer
+  cdot compact                 squash this project's history into one commit
+  cdot prune                   remove old or oversized history of this project
+  cdot prune --all             the same for every project
 
-Maintenance:
-  cdot config        Set or remove sync remote (interactive)
-  cdot doctor        Run environment diagnostics
-  cdot version       Show version
+Memory (Claude's notes per project)
+  cdot memory                  memory size per project
+  cdot memory wipe             delete a project's memory on every computer
 
-Companion tools:
-  cbox help          claudebox — Claude Code container runtime
-  flux help          flux — Large-file routing for your projects (git + R2 storage)
+Setup and checks
+  cdot config                  set or remove the sync remote
+  cdot doctor                  check the setup
+  cdot version                 show the version
 
-Help:
-  cdot help
-  cdot --help
-  cdot -h
+Works with: cbox, flux
+Docs: https://github.com/bpeterme/claudedot
 EOF
 }
 
@@ -1776,9 +1772,7 @@ cdot() {
     _doctor)                 _cdot_doctor_inline ;;
 
     *)
-      echo "Unknown command: $1"
-      echo
-      _cdot_help
+      echo "✘ Unknown command: $1  (see cdot help)" >&2
       return 1
       ;;
   esac
