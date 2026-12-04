@@ -21,6 +21,21 @@ setup() {
   [[ "$output" == "cdot "* ]]
 }
 
+@test "cdot help: one page in sections, no screen clearing; unknown command gets one line" {
+  clear() { echo CLEARED; }
+  local a
+  for a in help -h --help; do
+    run cdot $a
+    [ "$status" -eq 0 ]
+    [[ "$output" == "cdot — "*"Sync"*"Projects"*"Memory"*"Setup and checks"* ]]
+    [[ "$output" == *"Works with: cbox, flux"*"Docs: https://github.com/bpeterme/claudedot" ]]
+    [[ "$output" != *CLEARED* ]]
+  done
+  run cdot nonsense
+  [ "$status" -eq 1 ]
+  [ "$output" = "✘ Unknown command: nonsense  (see cdot help)" ]
+}
+
 # A manual install links ~/.local/bin/cdot to a clone: the version comes from
 # the clone, not from the folder of the link.
 @test "cdot via a symlink: reports the version of the real file" {
