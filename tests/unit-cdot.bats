@@ -248,6 +248,20 @@ setup() {
   [[ "$output" == *"Broken symlink"* ]]
 }
 
+@test "_cdot_exclude_symlinks: a claudebox container link is excluded without a warning" {
+  CDOT_CLAUDE_DIR="$BATS_TMPDIR/excl-container"
+  mkdir -p "$CDOT_CLAUDE_DIR"
+  git -C "$CDOT_CLAUDE_DIR" init 2>/dev/null
+  ln -sf "/home/claude/.local/state/claude-sessions" "$CDOT_CLAUDE_DIR/sessions"
+  HOME="$BATS_TMPDIR/mac-home" run _cdot_exclude_symlinks
+  [ -z "$output" ]
+  grep -qxF sessions "$CDOT_CLAUDE_DIR/.git/info/exclude"
+  # Inside a container such a link is its own: a broken one is still reported.
+  ln -sfn "/home/claude/.no-such-cdot-test-target" "$CDOT_CLAUDE_DIR/sessions"
+  HOME=/home/claude run _cdot_exclude_symlinks
+  [[ "$output" == *"Stale local symlink"*"sessions"* ]]
+}
+
 @test "_cdot_exclude_symlinks: no output for valid symlinks" {
   CDOT_CLAUDE_DIR="$BATS_TMPDIR/excl-valid"
   mkdir -p "$CDOT_CLAUDE_DIR"

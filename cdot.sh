@@ -268,6 +268,11 @@ _cdot_exclude_symlinks() {
     if [[ ! -e "$symlink" ]]; then
       local target
       target=$(readlink "$symlink")
+      # A link claudebox made for its containers (e.g. sessions → the
+      # container's own disk): it works there, and is excluded here quietly.
+      if [[ "$target" == /home/claude/* && "$HOME" != /home/claude ]]; then
+        continue
+      fi
       # If the target is under $HOME or a typical local home prefix, it's a
       # stale local symlink (e.g. a debug pointer left by a previous install),
       # not something pulled from another machine.
