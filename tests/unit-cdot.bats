@@ -248,6 +248,20 @@ setup() {
   [[ "$output" == *"Broken symlink"* ]]
 }
 
+@test "_cdot_exclude_symlinks: a claudebox container link is excluded without a warning" {
+  CDOT_CLAUDE_DIR="$BATS_TMPDIR/excl-container"
+  mkdir -p "$CDOT_CLAUDE_DIR"
+  git -C "$CDOT_CLAUDE_DIR" init 2>/dev/null
+  ln -sf "/home/claude/.local/state/claude-sessions" "$CDOT_CLAUDE_DIR/sessions"
+  HOME="$BATS_TMPDIR/mac-home" run _cdot_exclude_symlinks
+  [ -z "$output" ]
+  grep -qxF sessions "$CDOT_CLAUDE_DIR/.git/info/exclude"
+  # Inside a container such a link is its own: a broken one is still reported.
+  ln -sfn "/home/claude/.no-such-cdot-test-target" "$CDOT_CLAUDE_DIR/sessions"
+  HOME=/home/claude run _cdot_exclude_symlinks
+  [[ "$output" == *"Stale local symlink"*"sessions"* ]]
+}
+
 @test "_cdot_exclude_symlinks: no output for valid symlinks" {
   CDOT_CLAUDE_DIR="$BATS_TMPDIR/excl-valid"
   mkdir -p "$CDOT_CLAUDE_DIR"
@@ -736,31 +750,38 @@ _oc_repo() {
   [ "$(cat "$dir/.gitignore")" = "$before" ]
 }
 
-@test "_cdot_push: untracks an already-committed claude.ai skill cache and keeps it on disk" {
+@test "_cdot_push: untracks an already-committed claude.ai skill cache and skill trash, keeps them on disk" {
   local dir="$BATS_TMPDIR/skills-untrack" remote="$BATS_TMPDIR/skills-untrack-remote.git"
   rm -rf "$dir" "$remote"
   git init -q --bare "$remote"
-  mkdir -p "$dir/skills/synced/acct/pdf"
+  mkdir -p "$dir/skills/synced/acct/pdf" "$dir/skills/.trash/123-x/theme" "$dir/skills/team"
   git -C "$dir" init -q -b main 2>/dev/null || { git -C "$dir" init -q && git -C "$dir" branch -M main; }
   git -C "$dir" config user.email "t@t.com"
   git -C "$dir" config user.name "T"
   printf '*\n!.gitignore\n!skills/\n!skills/**\n' > "$dir/.gitignore"
   echo "# pdf" > "$dir/skills/synced/acct/pdf/SKILL.md"
+  echo "# theme" > "$dir/skills/.trash/123-x/theme/SKILL.md"
+  echo "# team" > "$dir/skills/team/SKILL.md"
   git -C "$dir" add -A && git -C "$dir" commit -q -m init
   git -C "$dir" remote add origin "$remote"
   git -C "$dir" push -q -u origin main
   CDOT_CLAUDE_DIR="$dir" CDOT_OPENCODE_CONFIG="/dev/null/nonexistent" _cdot_push
-  [ -z "$(git -C "$dir" ls-files skills/synced)" ]
-  [ -f "$dir/skills/synced/acct/pdf/SKILL.md" ]
+  [ -z "$(git -C "$dir" ls-files skills/synced skills/.trash)" ]
+  [ -f "$dir/skills/synced/acct/pdf/SKILL.md" ] && [ -f "$dir/skills/.trash/123-x/theme/SKILL.md" ]
+  [ -n "$(git -C "$dir" ls-files skills/team/SKILL.md)" ]
+  # The push removed the trash from the remote too, so other machines stop syncing it.
+  [ -z "$(git -C "$remote" ls-tree -r --name-only main skills/.trash)" ]
 }
 
-@test "_cdot_write_gitignore: syncs own skills, not the claude.ai skill cache" {
+@test "_cdot_write_gitignore: syncs own skills, not the claude.ai skill cache or the skill trash" {
   local dir="$BATS_TMPDIR/skills-gi"
-  rm -rf "$dir"; mkdir -p "$dir/skills/synced/acct" "$dir/skills/team"
+  rm -rf "$dir"; mkdir -p "$dir/skills/synced/acct" "$dir/skills/team" "$dir/skills/.trash/1-x/theme"
   git -C "$dir" init -q
-  touch "$dir/skills/synced/acct/manifest.json" "$dir/skills/team/SKILL.md"
+  touch "$dir/skills/synced/acct/manifest.json" "$dir/skills/team/SKILL.md" "$dir/skills/.trash/1-x/theme/SKILL.md"
   _cdot_write_gitignore "$dir"
   run git -C "$dir" check-ignore -q skills/synced/acct/manifest.json
+  [ "$status" -eq 0 ]
+  run git -C "$dir" check-ignore -q skills/.trash/1-x/theme/SKILL.md
   [ "$status" -eq 0 ]
   run git -C "$dir" check-ignore -q skills/team/SKILL.md
   [ "$status" -ne 0 ]
