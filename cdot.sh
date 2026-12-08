@@ -422,7 +422,7 @@ _cdot_push() {
   # Untrack the plugin cache if an older sync committed it (.gitignore alone
   # does not untrack files); the files stay on disk
   local _cache
-  for _cache in plugins/synced plugins/store skills/synced; do
+  for _cache in plugins/synced plugins/store skills/synced skills/.trash; do
     if [[ -n "$(git -C "$dir" ls-files "$_cache")" ]]; then
       git -C "$dir" rm -r -q --cached "$_cache"
     fi
@@ -460,12 +460,13 @@ _cdot_push() {
 # Lines every allowlist needs, in order (a later line wins in .gitignore).
 # Repos made by an older cdot lack some; _cdot_gitignore_heal appends them.
 # The caches are Claude Code's own per-machine files (the plugin download and
-# each plugin's runtime state, and the skills of the claude.ai account): every
-# machine rewrites them, so syncing them only produces conflicts.
+# each plugin's runtime state, the skills of the claude.ai account, and the
+# trash where it puts skills you removed): every machine rewrites them, so
+# syncing them only produces conflicts.
 _CDOT_GITIGNORE_LINES=(
   '!opencode.json'
   '!plugins/' '!plugins/**' 'plugins/synced/' 'plugins/store/'
-  '!skills/' '!skills/**' 'skills/synced/'
+  '!skills/' '!skills/**' 'skills/synced/' 'skills/.trash/'
   '!rules/' '!rules/**'
   '!agents/' '!agents/**'
   '!output-styles/' '!output-styles/**'
@@ -515,10 +516,12 @@ plugins/synced/
 # ...and each plugin's per-machine runtime state, rewritten on every run
 plugins/store/
 
-# User-defined extensions (not the skills Claude Code downloads from claude.ai)
+# User-defined extensions (not the skills Claude Code downloads from claude.ai,
+# nor its trash of removed skills)
 !skills/
 !skills/**
 skills/synced/
+skills/.trash/
 !rules/
 !rules/**
 !agents/
