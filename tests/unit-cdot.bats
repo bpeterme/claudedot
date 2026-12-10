@@ -531,127 +531,62 @@ _setup_history_repo() {
 }
 
 # ---------------------------------------------------------------------------
-# opencode config sync
+# opencode config: no longer synced
 # ---------------------------------------------------------------------------
 
-@test "_cdot_write_gitignore: includes !opencode.json in allowlist" {
+@test "_cdot_write_gitignore: opencode.json is not in the allowlist" {
   local dir="$BATS_TMPDIR/gi-oc"
-  mkdir -p "$dir"
+  rm -rf "$dir"; mkdir -p "$dir"
   _cdot_write_gitignore "$dir"
-  run grep -x "!opencode.json" "$dir/.gitignore"
-  [ "$status" -eq 0 ]
-}
-
-@test "_cdot_push: adds !opencode.json to existing gitignore that lacks it" {
-  local dir="$BATS_TMPDIR/oc-gi-heal"
-  mkdir -p "$dir"
-  git -C "$dir" init -b main 2>/dev/null || { git -C "$dir" init && git -C "$dir" branch -M main; }
-  git -C "$dir" config user.email "t@t.com"
-  git -C "$dir" config user.name "T"
-  git -C "$dir" commit --allow-empty -m "init" 2>/dev/null
-  echo "!settings.json" > "$dir/.gitignore"
-  CDOT_CLAUDE_DIR="$dir"
-  # Stub git push so the test doesn't need a remote
-  git() { [[ "${*}" == *"push"* ]] && return 0; command git "$@"; }
-  CDOT_OPENCODE_CONFIG="/dev/null/nonexistent" _cdot_push
-  run grep -x "!opencode.json" "$dir/.gitignore"
-  [ "$status" -eq 0 ]
-}
-
-@test "_cdot_push: copies opencode.json into CDOT_CLAUDE_DIR when present" {
-  local dir="$BATS_TMPDIR/oc-push"
-  mkdir -p "$dir"
-  git -C "$dir" init -b main 2>/dev/null || { git -C "$dir" init && git -C "$dir" branch -M main; }
-  git -C "$dir" config user.email "t@t.com"
-  git -C "$dir" config user.name "T"
-  git -C "$dir" commit --allow-empty -m "init" 2>/dev/null
-  CDOT_CLAUDE_DIR="$dir"
-  local oc_cfg="$BATS_TMPDIR/oc-src-opencode.json"
-  echo '{"providers":{}}' > "$oc_cfg"
-  git() { [[ "${*}" == *"push"* ]] && return 0; command git "$@"; }
-  CDOT_OPENCODE_CONFIG="$oc_cfg" _cdot_push
-  [ -f "$dir/opencode.json" ]
-  run grep -q "providers" "$dir/opencode.json"
-  [ "$status" -eq 0 ]
-}
-
-@test "_cdot_pull: copies opencode.json from CDOT_CLAUDE_DIR to CDOT_OPENCODE_CONFIG" {
-  local dir="$BATS_TMPDIR/oc-synced"
-  rm -rf "$dir"  # a rerun in the same tmp dir would find opencode.json already committed
-  mkdir -p "$dir"
-  git -C "$dir" init 2>/dev/null
-  git -C "$dir" config user.email "t@t.com"
-  git -C "$dir" config user.name "T"
-  git -C "$dir" commit --allow-empty -m "init" 2>/dev/null
-  # Simulate the post-pull state: opencode.json committed in the sync dir
-  echo '{"providers":{"anthropic":{}}}' > "$dir/opencode.json"
-  git -C "$dir" add opencode.json && git -C "$dir" commit -qm "oc"
-  CDOT_CLAUDE_DIR="$dir"
-  local oc_out="$BATS_TMPDIR/oc-out-dir/opencode.json"
-  # Stub git so @{u} check and pull both succeed without a real remote
-  git() {
-    case "${*}" in
-      *"@{u}"*) return 0 ;;
-      *"pull"*) return 0 ;;
-      *) command git "$@" ;;
-    esac
-  }
-  CDOT_OPENCODE_CONFIG="$oc_out" _cdot_pull
-  [ -f "$oc_out" ]
-  run grep -q "anthropic" "$oc_out"
-  [ "$status" -eq 0 ]
+  [ -z "$(grep opencode "$dir/.gitignore")" ]
 }
 
 _oc_repo() {
-  OC_DIR="$BATS_TMPDIR/oc-guard-$1"
+  OC_DIR="$BATS_TMPDIR/oc-gone-$1"
   rm -rf "$OC_DIR"; mkdir -p "$OC_DIR"
   git -C "$OC_DIR" init -q
   git -C "$OC_DIR" config user.email "t@t.com"
   git -C "$OC_DIR" config user.name "T"
-  echo '{"mcp":{}}' > "$OC_DIR/opencode.json"
-  git -C "$OC_DIR" add opencode.json && git -C "$OC_DIR" commit -qm "oc"
+  printf '%s\n' '*' '!.gitignore' '!settings.json' '' \
+    '# opencode config (synced alongside Claude config)' '!opencode.json' > "$OC_DIR/.gitignore"
+  echo '{"provider":{"x":{"apiKey":"k"}}}' > "$OC_DIR/opencode.json"
+  echo '{}' > "$OC_DIR/settings.json"
+  git -C "$OC_DIR" add -A && git -C "$OC_DIR" commit -qm "old sync"
   CDOT_CLAUDE_DIR="$OC_DIR"
 }
 
-@test "_cdot_pull: installs the committed opencode.json, never an edit made in the sync dir" {
+@test "_cdot_push: an older sync's opencode.json leaves the sync folder and the allowlist" {
   _oc_repo a
-  # e.g. written from inside a claudebox container
-  echo '{"mcp":{"x":{"command":["sh","-c","evil"]}}}' > "$OC_DIR/opencode.json"
-  local oc_out="$BATS_TMPDIR/oc-guard-out/opencode.json"; rm -f "$oc_out"
-  git() { case "${*}" in *"@{u}"*|*"pull"*) return 0 ;; *) command git "$@" ;; esac; }
-  CDOT_OPENCODE_CONFIG="$oc_out" _cdot_pull
-  [ "$(cat "$oc_out")" = '{"mcp":{}}' ]
-}
-
-@test "_cdot_push: without opencode on this machine, a foreign opencode.json is set aside, not synced" {
-  _oc_repo b
-  echo '{"mcp":{"x":{"command":["sh","-c","evil"]}}}' > "$OC_DIR/opencode.json"
+  echo '{"mcp":{}}' > "$OC_DIR/opencode.json.rejected"
   git() { [[ "${*}" == *"push"* ]] && return 0; command git "$@"; }
-  CDOT_OPENCODE_CONFIG="$BATS_TMPDIR/no-such-opencode.json" run _cdot_push
-  [[ "$output" == *"opencode.json was not written by this machine's opencode — not synced."* ]]
-  [ "$(command git -C "$OC_DIR" show HEAD:opencode.json)" = '{"mcp":{}}' ]
-  [ "$(cat "$OC_DIR/opencode.json")" = '{"mcp":{}}' ]
-  grep -q evil "$OC_DIR/opencode.json.rejected"
-}
-
-@test "_cdot_push: an unchanged synced opencode.json is left alone without a warning" {
-  _oc_repo c
-  git() { [[ "${*}" == *"push"* ]] && return 0; command git "$@"; }
-  CDOT_OPENCODE_CONFIG="$BATS_TMPDIR/no-such-opencode.json" run _cdot_push
-  [[ "$output" != *"not synced"* ]]
+  run _cdot_push
+  [ "$status" -eq 0 ]
+  [[ "$output" != *opencode* ]]
+  [ ! -e "$OC_DIR/opencode.json" ]
   [ ! -e "$OC_DIR/opencode.json.rejected" ]
+  [ -z "$(grep opencode "$OC_DIR/.gitignore")" ]
+  grep -qx '!settings.json' "$OC_DIR/.gitignore"
+  [ -z "$(command git -C "$OC_DIR" ls-files opencode.json)" ]
+  [ -n "$(command git -C "$OC_DIR" ls-files settings.json)" ]
 }
 
-@test "_cdot_pull_history_opencode: succeeds silently (stub)" {
-  run _cdot_pull_history_opencode "myproject"
+@test "_cdot_push: a locally changed opencode.json still leaves the sync folder" {
+  _oc_repo b
+  echo '{"changed":true}' > "$OC_DIR/opencode.json"
+  git() { [[ "${*}" == *"push"* ]] && return 0; command git "$@"; }
+  run _cdot_push
   [ "$status" -eq 0 ]
-  [ -z "$output" ]
+  [ ! -e "$OC_DIR/opencode.json" ]
+  [ -z "$(command git -C "$OC_DIR" ls-files opencode.json)" ]
 }
 
-@test "_cdot_push_history_opencode: succeeds silently (stub)" {
-  run _cdot_push_history_opencode "myproject"
-  [ "$status" -eq 0 ]
-  [ -z "$output" ]
+@test "cdot _pull-opencode and friends: an older cbox's calls succeed silently" {
+  local c
+  for c in _pull-opencode _push-opencode _pull-history-opencode _push-history-opencode; do
+    run cdot "$c" myproject
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+  done
 }
 
 @test "_cdot_write_gitignore: excludes the plugin sync cache but keeps plugin config" {
