@@ -2,7 +2,7 @@
 
 What changed for you in each release. Newest first; releases are named by date.
 
-## Unreleased
+## 2026-12-10
 
 - **Claude Code only:** `cdot` no longer syncs opencode's config. claudebox keeps it in a folder of its own, which cdot never synced, while cdot kept overwriting the opencode config on your Mac. To keep opencode's or Codex's config the same on every Mac, link it to your dotfiles. The copy an older `cdot` put in your sync repo, with its API keys, is removed with the next sync.
 
