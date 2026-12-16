@@ -101,7 +101,6 @@ fi
 unset _CDOT_CONFIG
 
 CDOT_CLAUDE_DIR="${CDOT_CLAUDE_DIR:-$HOME/.claude}"
-CDOT_OPENCODE_CONFIG="${CDOT_OPENCODE_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/opencode/opencode.json}"
 CDOT_SYNC_SIZE_WARN_MB="${CDOT_SYNC_SIZE_WARN_MB:-500}"
 CDOT_MEMORY_WARN_KB="${CDOT_MEMORY_WARN_KB:-64}"
 CDOT_MEMORY_TOTAL_WARN_KB="${CDOT_MEMORY_TOTAL_WARN_KB:-}"
@@ -332,6 +331,53 @@ _cdot_exclude_gitlinks() {
   fi
 }
 
+# True while a rebase is in progress in sync folder $1 (an unresolved
+# conflict from a prior sync).
+_cdot_rebase_open() { [[ -d "$1/.git/rebase-merge" || -d "$1/.git/rebase-apply" ]]; }
+
+# Brings sync folder $1 up to date with this cdot before anything is committed.
+_cdot_heal() {
+  local dir="$1"
+
+  # Self-heal: repos that pre-date a line of the allowlist get it
+  _cdot_gitignore_heal "$dir"
+
+  # Self-heal: sync project memory in repos that pre-date it
+  _cdot_memory_heal
+
+  # opencode's config no longer syncs (claudebox keeps it in a folder of its
+  # own): an older sync's copy, with its API keys, leaves the sync folder
+  if [[ -n "$(git -C "$dir" ls-files opencode.json)" ]]; then
+    git -C "$dir" rm -q -f opencode.json
+  fi
+  rm -f "$dir/opencode.json" "$dir/opencode.json.rejected"
+}
+
+# Commits every change in sync folder $1 that the allowlist syncs, as one
+# "sync — <machine> — <time>" commit. Nothing changed: no commit.
+_cdot_commit_local() {
+  local dir="$1"
+
+  # Untrack the plugin cache if an older sync committed it (.gitignore alone
+  # does not untrack files); the files stay on disk
+  local _cache
+  for _cache in plugins/synced plugins/store skills/synced skills/.trash; do
+    if [[ -n "$(git -C "$dir" ls-files "$_cache")" ]]; then
+      git -C "$dir" rm -r -q --cached "$_cache"
+    fi
+  done
+
+  git -C "$dir" add -A
+  # Un-stage symlinks and embedded git repos — .gitignore allowlist overrides
+  # info/exclude so we must remove them from the index after staging, not before
+  _cdot_exclude_symlinks
+  _cdot_exclude_gitlinks
+
+  if ! git -C "$dir" diff --cached --quiet; then
+    git -C "$dir" commit -q -m "sync — $(_cdot_machine_id) — $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  fi
+}
+
 _cdot_pull() {
   local dir="$CDOT_CLAUDE_DIR"
   [[ -d "$dir/.git" ]] || return 0
@@ -349,51 +395,27 @@ _cdot_pull() {
   # Only pull if a tracking branch is configured
   git -C "$dir" rev-parse --abbrev-ref --symbolic-full-name @{u} >/dev/null 2>&1 || return 0
 
+  if _cdot_rebase_open "$dir"; then
+    echo "⚠  Rebase in progress in $dir — resolve conflicts before syncing."
+    return 0
+  fi
+
+  # Another session's changes since its last sync: committed first, as at
+  # the session end, or git refuses to pull onto them
+  _cdot_heal "$dir"
+  _cdot_commit_local "$dir"
+
   echo "Pulling Claude config..."
-  git -C "$dir" pull --rebase 2>&1 \
-    || echo "⚠  Sync pull failed — continuing with local state"
+  if ! git -C "$dir" pull --rebase 2>&1; then
+    # A conflict: no conflict markers in the config the session starts with.
+    # The sync at the session end meets it again and asks to resolve it.
+    _cdot_rebase_open "$dir" && git -C "$dir" rebase --abort >/dev/null 2>&1
+    echo "⚠  Sync pull failed — continuing with local state"
+  fi
 
   # Exclude and warn about any symlinks that arrived from the remote
   _cdot_exclude_symlinks
   _cdot_memory_merged_check
-
-  _cdot_install_opencode
-}
-
-# Installs the synced opencode config on this machine. Takes the committed
-# version, never the file in the sync dir: claudebox containers can write that
-# dir, and opencode on the Mac runs the commands its config names (MCP servers).
-_cdot_install_opencode() {
-  local dir="$CDOT_CLAUDE_DIR" tmp
-  git -C "$dir" cat-file -e HEAD:opencode.json 2>/dev/null || return 0
-  tmp=$(mktemp) || return 0
-  if git -C "$dir" show HEAD:opencode.json > "$tmp" 2>/dev/null \
-      && ! cmp -s "$tmp" "$CDOT_OPENCODE_CONFIG"; then
-    mkdir -p "$(dirname "$CDOT_OPENCODE_CONFIG")"
-    cp "$tmp" "$CDOT_OPENCODE_CONFIG"
-  fi
-  rm -f "$tmp"
-}
-
-# The sync dir's opencode.json may only come from this machine's opencode
-# config. Without one here, a version that differs from the last commit was
-# written by something else (e.g. code in a claudebox container): it is moved
-# aside as opencode.json.rejected (not synced) instead of being committed.
-_cdot_stage_opencode() {
-  local dir="$CDOT_CLAUDE_DIR"
-  if [[ -f "$CDOT_OPENCODE_CONFIG" ]]; then
-    cp "$CDOT_OPENCODE_CONFIG" "$dir/opencode.json"
-    return 0
-  fi
-  [[ -f "$dir/opencode.json" ]] || return 0
-  if git -C "$dir" cat-file -e HEAD:opencode.json 2>/dev/null \
-      && git -C "$dir" show HEAD:opencode.json | cmp -s - "$dir/opencode.json"; then
-    return 0
-  fi
-  mv "$dir/opencode.json" "$dir/opencode.json.rejected"
-  git -C "$dir" checkout -q HEAD -- opencode.json 2>/dev/null || true
-  echo "⚠  $dir/opencode.json was not written by this machine's opencode — not synced."
-  echo "   Kept as $dir/opencode.json.rejected"
 }
 
 _cdot_push() {
@@ -401,43 +423,19 @@ _cdot_push() {
   [[ -d "$dir/.git" ]] || return 0
   command -v git >/dev/null || return 0
 
-  # Copy opencode config into the sync dir before staging (no remote required)
-  _cdot_stage_opencode
-
-  # Self-heal: repos that pre-date a line of the allowlist get it
-  _cdot_gitignore_heal "$dir"
-
-  # Self-heal: sync project memory in repos that pre-date it
-  _cdot_memory_heal
-
   # Bail if a rebase is in progress (unresolved conflict from a prior sync)
-  if [[ -d "$dir/.git/rebase-merge" || -d "$dir/.git/rebase-apply" ]]; then
+  if _cdot_rebase_open "$dir"; then
     echo "⚠  Rebase in progress in $dir — resolve conflicts before syncing."
     return 1
   fi
 
+  _cdot_heal "$dir"
+
   # Only push if a remote is configured
   git -C "$dir" remote get-url origin >/dev/null 2>&1 || return 0
 
-  # Untrack the plugin cache if an older sync committed it (.gitignore alone
-  # does not untrack files); the files stay on disk
-  local _cache
-  for _cache in plugins/synced plugins/store skills/synced skills/.trash; do
-    if [[ -n "$(git -C "$dir" ls-files "$_cache")" ]]; then
-      git -C "$dir" rm -r -q --cached "$_cache"
-    fi
-  done
-
-  git -C "$dir" add -A
-  # Un-stage symlinks and embedded git repos — .gitignore allowlist overrides
-  # info/exclude so we must remove them from the index after staging, not before
-  _cdot_exclude_symlinks
-  _cdot_exclude_gitlinks
-
   # Commit local changes first so the working tree is clean before pulling
-  if ! git -C "$dir" diff --cached --quiet; then
-    git -C "$dir" commit -m "sync — $(_cdot_machine_id) — $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  fi
+  _cdot_commit_local "$dir"
 
   # Pull remote changes onto a clean tree — local commit rebases on top if needed
   if git -C "$dir" rev-parse --abbrev-ref --symbolic-full-name @{u} >/dev/null 2>&1; then
@@ -464,7 +462,6 @@ _cdot_push() {
 # trash where it puts skills you removed): every machine rewrites them, so
 # syncing them only produces conflicts.
 _CDOT_GITIGNORE_LINES=(
-  '!opencode.json'
   '!plugins/' '!plugins/**' 'plugins/synced/' 'plugins/store/'
   '!skills/' '!skills/**' 'skills/synced/' 'skills/.trash/'
   '!rules/' '!rules/**'
@@ -475,6 +472,11 @@ _CDOT_GITIGNORE_LINES=(
 _cdot_gitignore_heal() {
   local dir="$1" _line
   [[ -f "$dir/.gitignore" ]] || return 0
+  # Older allowlists synced opencode's config
+  if grep -qxF '!opencode.json' "$dir/.gitignore"; then
+    grep -vxF -e '!opencode.json' -e '# opencode config (synced alongside Claude config)' \
+      "$dir/.gitignore" > "$dir/.gitignore.tmp" && mv "$dir/.gitignore.tmp" "$dir/.gitignore"
+  fi
   for _line in "${_CDOT_GITIGNORE_LINES[@]}"; do
     grep -qxF -- "$_line" "$dir/.gitignore" || printf '%s\n' "$_line" >> "$dir/.gitignore"
   done
@@ -528,9 +530,6 @@ skills/.trash/
 !agents/**
 !output-styles/
 !output-styles/**
-
-# opencode config (synced alongside Claude config)
-!opencode.json
 EOF
   CDOT_CLAUDE_DIR="$dir" _cdot_memory_heal
 }
@@ -949,20 +948,6 @@ _cdot_memory() {
     *)    echo "Usage: cdot memory [wipe [<project>]]"; return 1 ;;
   esac
 }
-
-# opencode config sync — thin wrappers over _cdot_pull/_cdot_push.
-# The copy-in/copy-out of opencode.json is embedded in those functions,
-# so calling them is all that's needed.
-_cdot_pull_opencode() { _cdot_pull; }
-_cdot_push_opencode() { _cdot_push; }
-
-# opencode session history — not implemented.
-# opencode stores all sessions in a single SQLite database
-# (~/.local/share/opencode/opencode.db), which doesn't map to the
-# per-project JSONL branch pattern cdot uses for Claude history.
-# These stubs exist so claudebox can call them safely; they silently succeed.
-_cdot_pull_history_opencode() { return 0; }
-_cdot_push_history_opencode() { return 0; }
 
 _cdot_add() {
   local name="$1"
@@ -1648,16 +1633,6 @@ _cdot_doctor_inline() {
     else
       echo "  history projects: none (use: cdot add)"
     fi
-
-    if [[ -f "$CDOT_OPENCODE_CONFIG" ]]; then
-      if [[ -f "$CDOT_CLAUDE_DIR/opencode.json" ]]; then
-        echo "  opencode config: synced ($CDOT_OPENCODE_CONFIG)"
-      else
-        echo "  opencode config: found locally — will sync on next push"
-      fi
-    else
-      echo "  opencode config: not present ($CDOT_OPENCODE_CONFIG)"
-    fi
   else
     echo "ℹ sync not configured (run: cdot config)"
   fi
@@ -1773,10 +1748,9 @@ cdot() {
     _push)                   _cdot_push ;;
     _pull-history)           _cdot_pull_history "${2:-}" ;;
     _push-history)           _cdot_push_history "${2:-}" ;;
-    _pull-opencode)          _cdot_pull_opencode ;;
-    _push-opencode)          _cdot_push_opencode ;;
-    _pull-history-opencode)  _cdot_pull_history_opencode "${2:-}" ;;
-    _push-history-opencode)  _cdot_push_history_opencode "${2:-}" ;;
+    # Compat, remove after 2027-01-31: an older cbox calls these around
+    # opencode sessions; opencode's config no longer syncs
+    _pull-opencode|_push-opencode|_pull-history-opencode|_push-history-opencode) ;;
     _doctor)                 _cdot_doctor_inline ;;
 
     *)

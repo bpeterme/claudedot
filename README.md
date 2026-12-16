@@ -1,8 +1,10 @@
 # claudedot
 
-A shell utility (`cdot`) that syncs your [Claude Code](https://github.com/anthropics/claude-code) config, [opencode](https://opencode.ai) config, Claude's memory of each project, and per-project conversation history across machines via a private git remote.
+A shell utility (`cdot`) that syncs your [Claude Code](https://github.com/anthropics/claude-code) config, Claude's memory of each project, and per-project conversation history across machines via a private git remote.
 
-Config files (settings, keybindings, global instructions), opencode config and Claude's project memory sync automatically on every run. Project conversation history is opt-in per project and stored on isolated branches — it never touches the main branch. If [claudebox](https://github.com/bpeterme/claudebox) is installed, `cdot` runs automatically at session start and exit for both Claude Code and opencode sessions with no manual steps needed.
+Config files (settings, keybindings, global instructions) and Claude's project memory sync automatically on every run. Project conversation history is opt-in per project and stored on isolated branches — it never touches the main branch. If [claudebox](https://github.com/bpeterme/claudebox) is installed, `cdot` runs automatically at the start and end of Claude Code sessions with no manual steps needed.
+
+cdot syncs Claude Code only. Other agents' config (opencode, Codex) is yours to sync, e.g. by linking it to your dotfiles; see claudebox's [configuration](https://github.com/bpeterme/claudebox/blob/main/docs/configuration.md).
 
 ## Prerequisites
 
@@ -110,15 +112,9 @@ Files synced by default:
 | `rules/**` | User-defined rules |
 | `agents/**` | User-defined agents |
 | `output-styles/**` | Output style definitions |
-| `opencode.json` | opencode config (API keys, model settings) |
 | `projects/*/memory/**` | Claude's memory of each project (see below) |
 
-> [!CAUTION]
-> `opencode.json` may contain API keys in plain text. Ensure your sync remote is a **private** repository.
->
-> cdot installs the **committed** `opencode.json` on your machine, never the file in the sync folder: claudebox containers can write that folder, and opencode runs the commands its config names (MCP servers). On a machine without its own opencode config, a changed `opencode.json` in the sync folder is not synced; it is kept as `opencode.json.rejected`. Note that the sync folder, and so this file with its API keys, is readable inside claudebox containers.
-
-A sync repo set up by an older `cdot` gets the entries it lacks added to its `.gitignore` on the next run.
+A sync repo set up by an older `cdot` gets the entries it lacks added to its `.gitignore` on the next run. Its copy of `opencode.json`, which older versions synced, is removed from the repo and the sync folder.
 
 Symlinks are excluded from sync automatically. If a dangling symlink arrives from another machine, `cdot` warns and removes it from the index.
 
@@ -150,12 +146,8 @@ If [claudebox](https://github.com/bpeterme/claudebox) is installed, it calls the
 | Session type | cdot calls |
 |---|---|
 | `cbox` (Claude Code) | `cdot _pull` / `cdot _push` + history equivalents |
-| `cbox oc` (opencode) | `cdot _pull-opencode` / `cdot _push-opencode` |
 
 claudebox passes its Claude folder (`CBOX_CLAUDE_DIR`, default `~/.config/claudebox/.claude`) as `CDOT_CLAUDE_DIR`, so these calls sync the folder containers use. A `CDOT_CLAUDE_DIR` set in `cdot.env` takes precedence.
-
-> [!NOTE]
-> opencode stores conversation history in a single SQLite database (`~/.local/share/opencode/opencode.db`) rather than per-project files, so history sync for opencode sessions is not currently supported. Config sync (`opencode.json`) works normally.
 
 ## Configuration
 
@@ -164,7 +156,6 @@ Create `~/.config/claudedot/cdot.env` to override defaults. See [`cdot.env.examp
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `CDOT_CLAUDE_DIR` | `~/.claude` | Claude Code config directory to sync |
-| `CDOT_OPENCODE_CONFIG` | `~/.config/opencode/opencode.json` | opencode config file to sync (may contain API keys — keep your remote private) |
 | `CDOT_SYNC_SIZE_WARN_MB` | `500` | Warn when total history size across opted-in projects exceeds this threshold (MB) |
 | `CDOT_MEMORY_WARN_KB` | `64` | Warn when one project's memory exceeds this size (KB) |
 | `CDOT_MEMORY_TOTAL_WARN_KB` | projects × `CDOT_MEMORY_WARN_KB` | Warn when all project memory together exceeds this size (KB) |
