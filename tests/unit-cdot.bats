@@ -555,6 +555,71 @@ _oc_repo() {
   CDOT_CLAUDE_DIR="$OC_DIR"
 }
 
+# Two machines' sync folders on one remote: PULL_DIR (this one) and
+# PULL_OTHER, which already pushed a change to rules/b.md.
+_pull_repos() {
+  local root="$BATS_TMPDIR/pull-$1" d
+  rm -rf "$root"; mkdir -p "$root"
+  git init -q --bare -b main "$root/remote.git"
+  for d in this other; do
+    git clone -q "$root/remote.git" "$root/$d" 2>/dev/null
+    git -C "$root/$d" config user.email "t@t.com"
+    git -C "$root/$d" config user.name "T"
+    git -C "$root/$d" checkout -q -b main 2>/dev/null || true
+  done
+  PULL_DIR="$root/this" PULL_OTHER="$root/other"
+  mkdir -p "$PULL_DIR/rules"
+  printf '*\n!.gitignore\n!settings.json\n!rules/\n!rules/**\n' > "$PULL_DIR/.gitignore"
+  echo '{"a":1}' > "$PULL_DIR/settings.json"
+  echo one > "$PULL_DIR/rules/b.md"
+  CDOT_CLAUDE_DIR="$PULL_DIR" _cdot_heal "$PULL_DIR"   # an allowlist as this cdot writes it
+  git -C "$PULL_DIR" add -A && git -C "$PULL_DIR" commit -qm init && git -C "$PULL_DIR" push -q -u origin main
+  git -C "$PULL_OTHER" pull -q origin main && git -C "$PULL_OTHER" branch -q -u origin/main
+  echo two > "$PULL_OTHER/rules/b.md"
+  git -C "$PULL_OTHER" commit -qam other && git -C "$PULL_OTHER" push -q
+  CDOT_CLAUDE_DIR="$PULL_DIR"
+}
+
+@test "_cdot_pull: changes another session made since its last sync are committed, then pulled onto" {
+  _pull_repos dirty
+  echo '{"a":2}' > "$PULL_DIR/settings.json"   # a running session changed it
+  run _cdot_pull
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"Sync pull failed"* ]]
+  [ "$(cat "$PULL_DIR/rules/b.md")" = "two" ]          # the other machine's change arrived
+  [ "$(cat "$PULL_DIR/settings.json")" = '{"a":2}' ]   # this one's stayed
+  [ -z "$(git -C "$PULL_DIR" status --porcelain)" ]
+  [[ "$(git -C "$PULL_DIR" log -1 --format=%s)" == "sync — "* ]]
+  # Pull only: the commit goes out with the session end's push.
+  [ "$(git -C "$PULL_DIR" rev-list --count origin/main..HEAD)" = "1" ]
+}
+
+@test "_cdot_pull: nothing changed locally: no commit of its own" {
+  _pull_repos clean
+  run _cdot_pull
+  [ "$status" -eq 0 ]
+  [ "$(git -C "$PULL_DIR" rev-parse HEAD)" = "$(git -C "$PULL_DIR" rev-parse origin/main)" ]
+}
+
+@test "_cdot_pull: a conflict leaves the local config as it was, without conflict markers" {
+  _pull_repos conflict
+  echo three > "$PULL_DIR/rules/b.md"
+  run _cdot_pull
+  [[ "$output" == *"Sync pull failed — continuing with local state"* ]]
+  [ "$(cat "$PULL_DIR/rules/b.md")" = "three" ]
+  ! _cdot_rebase_open "$PULL_DIR"
+  [ -z "$(git -C "$PULL_DIR" status --porcelain)" ]
+}
+
+@test "_cdot_pull: a rebase left open by an earlier sync is not touched" {
+  _pull_repos open
+  mkdir -p "$PULL_DIR/.git/rebase-merge"
+  echo '{"a":2}' > "$PULL_DIR/settings.json"
+  run _cdot_pull
+  [[ "$output" == *"Rebase in progress"* ]]
+  [ -n "$(git -C "$PULL_DIR" status --porcelain)" ]   # nothing committed
+}
+
 @test "_cdot_push: an older sync's opencode.json leaves the sync folder and the allowlist" {
   _oc_repo a
   echo '{"mcp":{}}' > "$OC_DIR/opencode.json.rejected"

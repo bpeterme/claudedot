@@ -4,6 +4,8 @@ What changed for you in each release. Newest first; releases are named by date.
 
 ## 2026-12-10
 
+- **No "Sync pull failed" with two sessions at once:** a session that starts while another one runs now gets the config of your other Macs too. The pull used to fail on what the running session had changed since its last sync; those changes are now committed first, as at the session end. If both Macs changed the same file, the session starts with your local copy, never with a half-merged one, and the sync at the session end asks you to resolve it. The sync commit no longer prints a line of its own.
+
 - **Claude Code only:** `cdot` no longer syncs opencode's config. claudebox keeps it in a folder of its own, which cdot never synced, while cdot kept overwriting the opencode config on your Mac. To keep opencode's or Codex's config the same on every Mac, link it to your dotfiles. The copy an older `cdot` put in your sync repo, with its API keys, is removed with the next sync.
 
 ## 2026-12-08
