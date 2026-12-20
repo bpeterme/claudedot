@@ -605,10 +605,36 @@ _pull_repos() {
   _pull_repos conflict
   echo three > "$PULL_DIR/rules/b.md"
   run _cdot_pull
+  [ "$status" -eq 1 ]
   [[ "$output" == *"Sync pull failed — continuing with local state"* ]]
   [ "$(cat "$PULL_DIR/rules/b.md")" = "three" ]
   ! _cdot_rebase_open "$PULL_DIR"
   [ -z "$(git -C "$PULL_DIR" status --porcelain)" ]
+}
+
+@test "_cdot_pull: a remote that needs a login fails at once with a hint, never waits for a prompt" {
+  _pull_repos login
+  # The remote over ssh, through an ssh that only accepts BatchMode (what
+  # cdot adds) and then refuses the key, as with a locked passphrase.
+  local fake="$BATS_TMPDIR/pull-login/ssh"
+  printf '#!/bin/bash\n[[ " $* " == *" BatchMode=yes "* ]] || { echo "asked for a passphrase" >&2; exit 9; }\necho "git@example.com: Permission denied (publickey)." >&2\nexit 255\n' > "$fake"
+  chmod +x "$fake"
+  git -C "$PULL_DIR" remote set-url origin "git@example.com:me/claude.git"
+  git -C "$PULL_DIR" config core.sshCommand "$fake"
+  SSH_CONNECTION="" run _cdot_pull
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Sync pull failed — continuing with local state"* ]]
+  [[ "$output" == *"Permission denied (publickey)"* ]]
+  [[ "$output" != *"asked for a passphrase"* ]]
+  [[ "$output" == *"run ssh-add"* ]]
+}
+
+@test "_cdot_login_hint: an SSH login on a Mac is told to unlock the keychain" {
+  uname() { echo Darwin; }
+  SSH_CONNECTION="1.2.3.4 5 6.7.8.9 22" run _cdot_login_hint "git@gitlab.com: Permission denied (publickey)."
+  [[ "$output" == *"security unlock-keychain"* ]]
+  run _cdot_login_hint "CONFLICT (content): Merge conflict in rules/b.md"
+  [ -z "$output" ]
 }
 
 @test "_cdot_pull: a rebase left open by an earlier sync is not touched" {
@@ -616,6 +642,7 @@ _pull_repos() {
   mkdir -p "$PULL_DIR/.git/rebase-merge"
   echo '{"a":2}' > "$PULL_DIR/settings.json"
   run _cdot_pull
+  [ "$status" -eq 1 ]
   [[ "$output" == *"Rebase in progress"* ]]
   [ -n "$(git -C "$PULL_DIR" status --porcelain)" ]   # nothing committed
 }
