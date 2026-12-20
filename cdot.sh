@@ -397,7 +397,7 @@ _cdot_pull() {
 
   if _cdot_rebase_open "$dir"; then
     echo "⚠  Rebase in progress in $dir — resolve conflicts before syncing."
-    return 0
+    return 1
   fi
 
   # Another session's changes since its last sync: committed first, as at
@@ -406,16 +406,44 @@ _cdot_pull() {
   _cdot_commit_local "$dir"
 
   echo "Pulling Claude config..."
-  if ! git -C "$dir" pull --rebase 2>&1; then
+  local out rc=0
+  if out=$(_cdot_git_noprompt -C "$dir" pull --rebase 2>&1); then
+    [[ -n "$out" ]] && echo "$out"
+  else
     # A conflict: no conflict markers in the config the session starts with.
     # The sync at the session end meets it again and asks to resolve it.
     _cdot_rebase_open "$dir" && git -C "$dir" rebase --abort >/dev/null 2>&1
     echo "⚠  Sync pull failed — continuing with local state"
+    [[ -n "$out" ]] && echo "   ${out%%$'\n'*}"
+    _cdot_login_hint "$out"
+    rc=1
   fi
 
   # Exclude and warn about any symlinks that arrived from the remote
   _cdot_exclude_symlinks
   _cdot_memory_merged_check
+  return "$rc"
+}
+
+# Git for the sync at a session start, which nobody watches: a passphrase or
+# password git would ask for fails at once instead of waiting unseen, and a
+# host that does not answer is given up on.
+_cdot_git_noprompt() {
+  local ssh
+  ssh=${GIT_SSH_COMMAND:-$(git -C "$CDOT_CLAUDE_DIR" config core.sshCommand 2>/dev/null || echo ssh)}
+  GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="$ssh -o BatchMode=yes -o ConnectTimeout=15" git "$@"
+}
+
+# After a failed pull with git's output $1: when git could not log in, the
+# step that fixes it.
+_cdot_login_hint() {
+  [[ "$1" == *"Permission denied (publickey"* || "$1" == *"terminal prompts disabled"* ]] || return 0
+  if [[ "$(uname -s)" == "Darwin" && -n "${SSH_CONNECTION:-}" ]]; then
+    echo "   In an SSH login the macOS keychain is locked: run security unlock-keychain, then try again."
+  else
+    echo "   Your SSH key or git password is not available: run ssh-add, then try again."
+  fi
+  echo "   To see why: git -C \"$CDOT_CLAUDE_DIR\" pull"
 }
 
 _cdot_push() {
@@ -732,7 +760,7 @@ _cdot_pull_history() {
   local before
   before=$(git -C "$dir" rev-parse --verify "refs/remotes/origin/$branch" 2>/dev/null || true)
 
-  git -C "$dir" fetch origin \
+  _cdot_git_noprompt -C "$dir" fetch origin \
     "refs/heads/$branch:refs/remotes/origin/$branch" 2>/dev/null || return 0
 
   local after
